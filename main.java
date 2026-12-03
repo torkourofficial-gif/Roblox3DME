@@ -4700,7 +4700,7 @@ public final class main extends MIDlet {
             boolean attacking=itemMode&&gameClock<itemAttackUntil;
             int selected=itemMode?inventorySelection:0;
             leftArm.setOrientation(swing,1,0,0);
-            rightArm.setOrientation(attacking?72.0f:(selected==1?12.0f:selected==2?-18.0f:swing),1,0,0);
+            rightArm.setOrientation(attacking?72.0f:(selected==1?12.0f:selected==2?-18.0f:-swing),1,0,0);
             leftLeg.setOrientation(-swing,1,0,0);
             rightLeg.setOrientation(attacking?-18.0f:swing,1,0,0);
             if(swordVisual!=null)swordVisual.setRenderingEnable(itemMode&&selected==0);
