@@ -122,7 +122,7 @@ public final class main extends MIDlet {
         private int pendingSceneBuildGame=-1,pendingSceneBuildKind,pendingSceneBuildCursor;
         private float[][] pendingSceneBuildBlocks;
         private static final int SCENE_BLOCKS_PER_FRAME=12;
-        private static final int MAX_MODE_BLOCKS=10000;
+        private static final int MAX_MODE_BLOCKS=2500;
         private static final float MAP_COLLISION_CELL=16.0f;
         private static final float MAP_RENDER_CELL=32.0f, MAP_RENDER_DISTANCE=240.0f;
         private static final float PLAYER_COLLISION_HEIGHT=2.45f;
@@ -215,6 +215,46 @@ public final class main extends MIDlet {
         private Texture2D[] pantsTextures = new Texture2D[5];
         private Image scaledLogo;
         private int[] menuPanPixels;
+        private int[] menuSourceRow;
+        private static final TriangleStripArray SHARED_BOX_STRIPS =
+                new TriangleStripArray(0, new int[] {4,4,4,4,4,4});
+        private static final TriangleStripArray SHARED_BOX_5_STRIPS =
+                new TriangleStripArray(0, new int[] {4,4,4,4,4});
+        private static final TriangleStripArray SHARED_BOX_TOP_STRIP =
+                new TriangleStripArray(20, new int[] {4});
+        private int[] solidAppearanceColors = new int[64];
+        private Appearance[] solidAppearances = new Appearance[64];
+        private int solidAppearanceCount = 0;
+        private static Integer[] intPool;
+        private static Integer pooledInt(int v) {
+            if (intPool == null) {
+                intPool = new Integer[MAX_MODE_BLOCKS];
+                for (int i = 0; i < intPool.length; i++) intPool[i] = new Integer(i);
+            }
+            return (v >= 0 && v < intPool.length) ? intPool[v] : new Integer(v);
+        }
+        private Appearance getCachedSolidAppearance(int color, float emissiveScale) {
+            int key = color ^ (emissiveScale > 0.2f ? 0x40000000 : 0);
+            for (int i = 0; i < solidAppearanceCount; i++) {
+                if (solidAppearanceColors[i] == key) return solidAppearances[i];
+            }
+            Appearance ap = new Appearance();
+            Material mat = new Material();
+            mat.setColor(Material.AMBIENT, scaleRgb(color, 0.50f));
+            mat.setColor(Material.DIFFUSE, scaleRgb(color, 0.85f));
+            mat.setColor(Material.EMISSIVE, scaleRgb(color, emissiveScale));
+            mat.setShininess(0.0f);
+            ap.setMaterial(mat);
+            PolygonMode pm = new PolygonMode();
+            pm.setCulling(PolygonMode.CULL_NONE);
+            pm.setShading(PolygonMode.SHADE_SMOOTH);
+            ap.setPolygonMode(pm);
+            if (solidAppearanceCount < solidAppearanceColors.length) {
+                solidAppearanceColors[solidAppearanceCount] = key;
+                solidAppearances[solidAppearanceCount++] = ap;
+            }
+            return ap;
+        }
         private float menuPanScale;
         private float menuPanWidth;
         private Image2D skyBackgroundImage;
@@ -887,6 +927,13 @@ public final class main extends MIDlet {
             modeCash=25; tycoonLevel=0; simonTarget=0; simonRound=0;
             defenseLeaked=0; lavaHeight=-1.0f; lavaNode=null;
             modeStartAt=0; modeEventAt=0; modeScoreAt=0;
+            menuPanPixels = null;
+            menuSourceRow = null;
+            pauseOverlayPixels = null;
+            cachedMenuWidth = -1;
+            cachedMenuHeight = -1;
+            pauseOverlayWidth = -1;
+            pauseOverlayHeight = -1;
             // Reclaim previous scene leftovers during this transition, outside the frame loop.
             try{System.gc();}catch(Throwable ignored){}
             world = new World();
@@ -1052,10 +1099,10 @@ public final class main extends MIDlet {
                 int x0=gridX(b[0]-b[3]*0.5f-0.31f),x1=gridX(b[0]+b[3]*0.5f+0.31f);
                 int z0=gridZ(b[2]-b[5]*0.5f-0.31f),z1=gridZ(b[2]+b[5]*0.5f+0.31f);
                 x0=clampGrid(x0,width);x1=clampGrid(x1,width);z0=clampGrid(z0,height);z1=clampGrid(z1,height);
-                if((x1-x0+1)*(z1-z0+1)>256){customLargeCollisionBlocks.addElement(new Integer(i));continue;}
+                if((x1-x0+1)*(z1-z0+1)>256){customLargeCollisionBlocks.addElement(pooledInt(i));continue;}
                 for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
                     if(customCollisionGrid[x][z]==null)customCollisionGrid[x][z]=new java.util.Vector();
-                    customCollisionGrid[x][z].addElement(new Integer(i));
+                    customCollisionGrid[x][z].addElement(pooledInt(i));
                 }
             }
         }
@@ -1178,13 +1225,13 @@ public final class main extends MIDlet {
             for(int i=0;i<count;i++){float[] b=customMapVisualBlocks[i];minX=Math.min(minX,b[0]-b[3]*0.5f);maxX=Math.max(maxX,b[0]+b[3]*0.5f);minZ=Math.min(minZ,b[2]-b[5]*0.5f);maxZ=Math.max(maxZ,b[2]+b[5]*0.5f);}
             customRenderOriginX=minX-MAP_RENDER_CELL;customRenderOriginZ=minZ-MAP_RENDER_CELL;
             int width=(int)((maxX-minX)/MAP_RENDER_CELL)+3,height=(int)((maxZ-minZ)/MAP_RENDER_CELL)+3;
-            if(width<1||height<1||width>256||height>256){customRenderGrid=null;for(int i=0;i<count;i++)customLargeRenderBlocks.addElement(new Integer(i));return;}
+            if(width<1||height<1||width>256||height>256){customRenderGrid=null;for(int i=0;i<count;i++)customLargeRenderBlocks.addElement(pooledInt(i));return;}
             customRenderGrid=new java.util.Vector[width][height];
             for(int i=0;i<count;i++){
                 float[] b=customMapVisualBlocks[i];
                 // Keep each grouped box within signed-short local vertex limits.
                 // Oversized parts retain the regular visual path.
-                if((int)b[7]!=1||b[3]>MAP_RENDER_CELL*0.75f||b[4]>24.0f||b[5]>MAP_RENDER_CELL*0.75f){customLargeRenderBlocks.addElement(new Integer(i));continue;}
+                if((int)b[7]!=1||b[3]>MAP_RENDER_CELL*0.75f||b[4]>24.0f||b[5]>MAP_RENDER_CELL*0.75f){customLargeRenderBlocks.addElement(pooledInt(i));continue;}
                 int cellX=clampGrid(renderGridX(b[0]),width),cellZ=clampGrid(renderGridZ(b[2]),height);
                 int cellY=(int)Math.floor(b[1]/16.0f);
                 java.util.Vector bucket=customRenderGrid[cellX][cellZ];
@@ -1223,29 +1270,44 @@ public final class main extends MIDlet {
             return visual;
         }
 
+        private Appearance sharedChunkAppearance;
+        private static final int[] CHUNK_FACE_ORDER = {0,2,1,3,4,5,6,7,0,1,4,5,0,4,2,6,1,3,5,7,2,6,3,7};
+        private static short clampShortCoord(float v) {
+            int iv = (int)(v * 1000.0f);
+            if (iv > 32767) return 32767;
+            if (iv < -32768) return -32768;
+            return (short)iv;
+        }
         private Node makeCustomChunkVisual(CustomRenderChunk chunk){
             int boxes=chunk.blocks.size(),vertices=boxes*24;
             short[] positions=new short[vertices*3];byte[] colors=new byte[vertices*3];int[] stripLengths=new int[boxes*6];
-            int[] faceOrder={0,2,1,3,4,5,6,7,0,1,4,5,0,4,2,6,1,3,5,7,2,6,3,7};
             float originX=customRenderOriginX+chunk.cellX*MAP_RENDER_CELL+MAP_RENDER_CELL*0.5f;
             float originZ=customRenderOriginZ+chunk.cellZ*MAP_RENDER_CELL+MAP_RENDER_CELL*0.5f;
             float originY=chunk.cellY*16.0f+8.0f;int out=0;
             for(int i=0;i<boxes;i++){
                 float[] b=(float[])chunk.blocks.elementAt(i);float hx=b[3]*0.5f,hy=b[4]*0.5f,hz=b[5]*0.5f;
                 for(int face=0;face<6;face++)stripLengths[i*6+face]=4;
-                int red=((int)b[6]>>16)&255,green=((int)b[6]>>8)&255,blue=(int)b[6]&255;
+                int rgb=(int)b[6];
+                byte red=(byte)((rgb>>16)&255),green=(byte)((rgb>>8)&255),blue=(byte)(rgb&255);
+                float bx=b[0]-originX,by=b[1]-originY,bz=b[2]-originZ;
                 for(int v=0;v<24;v++){
-                    int corner=faceOrder[v];positions[out]=(short)((b[0]-originX+((corner&1)==0?-hx:hx))*1000.0f);
-                    positions[out+1]=(short)((b[1]-originY+((corner&2)==0?-hy:hy))*1000.0f);
-                    positions[out+2]=(short)((b[2]-originZ+((corner&4)==0?-hz:hz))*1000.0f);
-                    colors[out]=(byte)red;colors[out+1]=(byte)green;colors[out+2]=(byte)blue;out+=3;
+                    int corner=CHUNK_FACE_ORDER[v];
+                    positions[out]=clampShortCoord(bx+((corner&1)==0?-hx:hx));
+                    positions[out+1]=clampShortCoord(by+((corner&2)==0?-hy:hy));
+                    positions[out+2]=clampShortCoord(bz+((corner&4)==0?-hz:hz));
+                    colors[out]=red;colors[out+1]=green;colors[out+2]=blue;out+=3;
                 }
             }
             VertexArray positionArray=new VertexArray(vertices,3,2);positionArray.set(0,vertices,positions);
             VertexArray colorArray=new VertexArray(vertices,3,1);colorArray.set(0,vertices,colors);
             VertexBuffer vb=new VertexBuffer();vb.setPositions(positionArray,0.001f,null);vb.setColors(colorArray);
-            Appearance appearance=new Appearance();PolygonMode polygonMode=new PolygonMode();polygonMode.setCulling(PolygonMode.CULL_NONE);appearance.setPolygonMode(polygonMode);
-            Mesh mesh=new Mesh(vb,new IndexBuffer[]{new TriangleStripArray(0,stripLengths)},new Appearance[]{appearance});
+            if(sharedChunkAppearance==null){
+                sharedChunkAppearance=new Appearance();
+                PolygonMode polygonMode=new PolygonMode();
+                polygonMode.setCulling(PolygonMode.CULL_NONE);
+                sharedChunkAppearance.setPolygonMode(polygonMode);
+            }
+            Mesh mesh=new Mesh(vb,new IndexBuffer[]{new TriangleStripArray(0,stripLengths)},new Appearance[]{sharedChunkAppearance});
             mesh.setTranslation(originX,originY,originZ);return mesh;
         }
 
@@ -2289,12 +2351,7 @@ public final class main extends MIDlet {
                         return true;
                 }
             }
-            if(currentGame==15&&customCollisionGrid!=null){
-                if(modeBlockListCollision(customLargeCollisionBlocks,x,z,bottom,height))return true;
-                int cellX=gridX(x),cellZ=gridZ(z);
-                if(cellX>=0&&cellX<customCollisionGrid.length&&cellZ>=0&&cellZ<customCollisionGrid[0].length&&
-                        modeBlockListCollision(customCollisionGrid[cellX][cellZ],x,z,bottom,height))return true;
-            }else if (currentGame >= 4) {
+            if (currentGame >= 4) {
                 if(customCollisionGrid!=null){
                     if(modeBlockGridCollision(x,z,bottom,height))return true;
                 }else for (int i=0;i<modeBlockCount;i++) {
@@ -2841,7 +2898,8 @@ public final class main extends MIDlet {
             int height = getHeight();
             int sourceWidth = titleBackgroundSource.getWidth();
             int sourceHeight = titleBackgroundSource.getHeight();
-            int[] sourceRow = new int[sourceWidth];
+            if (menuSourceRow == null || menuSourceRow.length < sourceWidth) menuSourceRow = new int[sourceWidth];
+            int[] sourceRow = menuSourceRow;
             float scaledHeight = sourceHeight * menuPanScale;
             float verticalCrop = (scaledHeight - height) * 0.5f;
             float offset = (float)((menuPanTime / 60L) % Math.max(1, (int)menuPanWidth));
@@ -3035,7 +3093,9 @@ public final class main extends MIDlet {
                 }
                 return;
             }
-            updateMapVisibility();
+            if (currentGame == 15 || gameClock < 200 || forward || back || left || right || camLeft || camRight || camUp || camDown || !grounded) {
+                updateMapVisibility();
+            }
             if (dead) {
                 if (currentGame == 2 || currentGame == 10) updateZombies(dt);
                 if (currentGame == 2 || currentGame == 5 || currentGame == 10 || currentGame == 14) updateWorldObjects(dt);
@@ -3243,16 +3303,14 @@ public final class main extends MIDlet {
                     currentGame != 7 && Math.abs(px) < floorLimit &&
                     Math.abs(pz) < floorLimit) top = 0.0f;
             if (currentGame >= 4) {
-                if(currentGame==15&&customCollisionGrid!=null){
+                if(customCollisionGrid!=null){
                     top=customLandingFrom(customLargeCollisionBlocks,previousY,top);
-                    int cellX=gridX(px),cellZ=gridZ(pz);
-                    if(cellX>=0&&cellX<customCollisionGrid.length&&cellZ>=0&&cellZ<customCollisionGrid[0].length)
-                        top=customLandingFrom(customCollisionGrid[cellX][cellZ],previousY,top);
-                }else if(customCollisionGrid!=null){
-                    top=customLandingFrom(customLargeCollisionBlocks,previousY,top);
-                    int cellX=gridX(px),cellZ=gridZ(pz);
-                    if(cellX>=0&&cellX<customCollisionGrid.length&&cellZ>=0&&cellZ<customCollisionGrid[0].length)
-                        top=customLandingFrom(customCollisionGrid[cellX][cellZ],previousY,top);
+                    int x0=clampGrid(gridX(px-0.23f),customCollisionGrid.length);
+                    int x1=clampGrid(gridX(px+0.23f),customCollisionGrid.length);
+                    int z0=clampGrid(gridZ(pz-0.23f),customCollisionGrid[0].length);
+                    int z1=clampGrid(gridZ(pz+0.23f),customCollisionGrid[0].length);
+                    for(int gx=x0;gx<=x1;gx++)for(int gz=z0;gz<=z1;gz++)
+                        top=customLandingFrom(customCollisionGrid[gx][gz],previousY,top);
                 }else{
                     for (int i=0;i<modeBlockCount;i++) {
                         if (!modeBlockActive[i]||!modeBlockCollidable[i]) continue;
@@ -3705,7 +3763,7 @@ public final class main extends MIDlet {
             if (loaded && world != null && !showAvatarEditor) {
                 boolean bound = false;
                 try {
-                    g3d.bindTarget(g, true, Graphics3D.DITHER);
+                    g3d.bindTarget(g, true, 0);
                     bound = true;
                     g3d.setViewport(0, 0, getWidth(), getHeight());
                     camera.setPerspective(65.0f, (float)getWidth()/(float)getHeight(), 0.1f, 240.0f);
@@ -3752,7 +3810,7 @@ public final class main extends MIDlet {
 
         private boolean isLoadingScreenActive(){
             return mapScanLoading||customMapLoading||pendingSceneBuildGame>=0||
-                    (customMapBuilding&&(customMapBuildCursor<customMapBlocks.length||customMapPostProcessing));
+                    (customMapBuilding&&customMapBlocks!=null&&(customMapBuildCursor<customMapBlocks.length||customMapPostProcessing));
         }
 
         private void drawLoadingScreen(Graphics g){
@@ -3813,8 +3871,9 @@ public final class main extends MIDlet {
                     projectedScreenY>=0&&projectedScreenY<=getHeight();
         }
 
+        private static final Font SMALL_HUD_FONT = Font.getFont(Font.FACE_SYSTEM,Font.STYLE_PLAIN,Font.SIZE_SMALL);
         private void drawRobloxPlayerHud(Graphics g) {
-            Font old=g.getFont(),small=Font.getFont(Font.FACE_SYSTEM,Font.STYLE_PLAIN,Font.SIZE_SMALL);
+            Font old=g.getFont(),small=SMALL_HUD_FONT;
             g.setFont(small);int line=small.getHeight()+1,w=Math.min(94,Math.max(68,getWidth()-8));
             int x=getWidth()-w-4,y=4,total=1;
             for(int i=0;i<playerBotCount;i++)if(playerBots[i]!=null)total++;
@@ -3848,7 +3907,7 @@ public final class main extends MIDlet {
             else{for(int i=1;i<chatLines.length;i++)chatLines[i-1]=chatLines[i];chatLines[chatLines.length-1]=value;}
         }
         private void drawChatOverlay(Graphics g){
-            if(chatLineCount==0)return;Font old=g.getFont(),small=Font.getFont(Font.FACE_SYSTEM,Font.STYLE_PLAIN,Font.SIZE_SMALL);
+            if(chatLineCount==0)return;Font old=g.getFont(),small=SMALL_HUD_FONT;
             g.setFont(small);int line=small.getHeight()+2,count=Math.min(4,chatLineCount),w=Math.max(1,Math.min(getWidth()-12,150));
             int x=5,y=getHeight()-count*line-5;g.setColor(0x990D1720);g.fillRoundRect(x,y,w,count*line+4,6,6);
             for(int i=0;i<count;i++){String msg=chatLines[chatLineCount-count+i];while(msg.length()>1&&small.stringWidth(msg)>w-10)msg=msg.substring(0,msg.length()-1);
@@ -3940,7 +3999,7 @@ public final class main extends MIDlet {
                 drawInventoryIcon(g,i,sx,y,slot);
             }
             Font old=g.getFont();
-            g.setFont(Font.getFont(Font.FACE_SYSTEM,Font.STYLE_PLAIN,Font.SIZE_SMALL));
+            g.setFont(SMALL_HUD_FONT);
             g.setColor(0xFFFFFF);
             g.drawString("7/9: SELECT   1: USE",getWidth()/2,y-3,
                     Graphics.BOTTOM|Graphics.HCENTER);
@@ -4508,7 +4567,13 @@ public final class main extends MIDlet {
             target.addChild(sun);
         }
 
+        private int[] studsAppearanceColors = new int[64];
+        private Appearance[] studsAppearances = new Appearance[64];
+        private int studsAppearanceCount = 0;
         private Appearance makeStudsAppearance(int color) {
+            for (int i = 0; i < studsAppearanceCount; i++) {
+                if (studsAppearanceColors[i] == color) return studsAppearances[i];
+            }
             Appearance ap = new Appearance();
             ap.setTexture(0, cachedStudsTexture);
             Material mat = new Material();
@@ -4521,20 +4586,14 @@ public final class main extends MIDlet {
             pm.setCulling(PolygonMode.CULL_NONE);
             pm.setShading(PolygonMode.SHADE_FLAT);
             ap.setPolygonMode(pm);
+            if (studsAppearanceCount < studsAppearanceColors.length) {
+                studsAppearanceColors[studsAppearanceCount] = color;
+                studsAppearances[studsAppearanceCount++] = ap;
+            }
             return ap;
         }
         private Appearance makeSolidAppearance(int color) {
-            Appearance ap = new Appearance();
-            Material mat = new Material();
-            mat.setColor(Material.AMBIENT, scaleRgb(color, 0.50f));
-            mat.setColor(Material.DIFFUSE, scaleRgb(color, 0.85f));
-            mat.setColor(Material.EMISSIVE, scaleRgb(color, 0.30f));
-            mat.setShininess(0.0f);
-            ap.setMaterial(mat);
-            PolygonMode pm = new PolygonMode();
-            pm.setCulling(PolygonMode.CULL_NONE);
-            ap.setPolygonMode(pm);
-            return ap;
+            return getCachedSolidAppearance(color, 0.30f);
         }
 
         private Image makePowerOfTwoImage(Image source) {
@@ -4563,9 +4622,30 @@ public final class main extends MIDlet {
             return makeRoundedCylinderHead(0xF5C542);
         }
 
+        private int[] cachedHeadColors = new int[32];
+        private VertexBuffer[] cachedHeadShellVBs = new VertexBuffer[32];
+        private TriangleStripArray cachedHeadShellStrips;
+        private VertexBuffer[] cachedHeadBottomVBs = new VertexBuffer[32];
+        private VertexBuffer[] cachedHeadTopVBs = new VertexBuffer[32];
+        private TriangleStripArray cachedHeadDiskStrips;
+        private int cachedHeadCount = 0;
+
         private Node makeRoundedCylinderHead(int color) {
-            final int segments = 32;
-            final int bevelSteps = 6;
+            final int segments = 16;
+            final int bevelSteps = 4;
+            int found = -1;
+            for (int i = 0; i < cachedHeadCount; i++) {
+                if (cachedHeadColors[i] == color) { found = i; break; }
+            }
+            Appearance ap = getCachedSolidAppearance(color, 0.30f);
+            if (found >= 0) {
+                Group head = new Group();
+                head.addChild(new Mesh(cachedHeadShellVBs[found], new IndexBuffer[] {cachedHeadShellStrips}, new Appearance[] {ap}));
+                head.addChild(new Mesh(cachedHeadBottomVBs[found], new IndexBuffer[] {cachedHeadDiskStrips}, new Appearance[] {ap}));
+                head.addChild(new Mesh(cachedHeadTopVBs[found], new IndexBuffer[] {cachedHeadDiskStrips}, new Appearance[] {ap}));
+                head.setTranslation(0, 2.19f, 0);
+                return head;
+            }
             final float halfHeight = 0.25f;
             final float endRadius = 0.20f;
             final float bevelRadius = 0.08f;
@@ -4619,10 +4699,22 @@ public final class main extends MIDlet {
                 }
             }
 
+            Mesh shellMesh = makeSolidMesh(shellCoords, shellStrips, color, shellNormals);
+            Mesh botDisk = makeCylinderDisk(-halfHeight, endRadius, segments, color);
+            Mesh topDisk = makeCylinderDisk(halfHeight, endRadius, segments, color);
+            if (cachedHeadCount < cachedHeadColors.length) {
+                cachedHeadColors[cachedHeadCount] = color;
+                cachedHeadShellVBs[cachedHeadCount] = shellMesh.getVertexBuffer();
+                if (cachedHeadShellStrips == null) cachedHeadShellStrips = (TriangleStripArray)shellMesh.getIndexBuffer(0);
+                cachedHeadBottomVBs[cachedHeadCount] = botDisk.getVertexBuffer();
+                cachedHeadTopVBs[cachedHeadCount] = topDisk.getVertexBuffer();
+                if (cachedHeadDiskStrips == null) cachedHeadDiskStrips = (TriangleStripArray)botDisk.getIndexBuffer(0);
+                cachedHeadCount++;
+            }
             Group head = new Group();
-            head.addChild(makeSolidMesh(shellCoords, shellStrips, color, shellNormals));
-            head.addChild(makeCylinderDisk(-halfHeight, endRadius, segments, color));
-            head.addChild(makeCylinderDisk(halfHeight, endRadius, segments, color));
+            head.addChild(shellMesh);
+            head.addChild(botDisk);
+            head.addChild(topDisk);
             head.setTranslation(0, 2.19f, 0);
             return head;
         }
@@ -4669,17 +4761,7 @@ public final class main extends MIDlet {
                 vb.setNormals(normals);
             }
             TriangleStripArray strips = new TriangleStripArray(0, stripLengths);
-            Appearance ap = new Appearance();
-            Material mat = new Material();
-            mat.setColor(Material.AMBIENT, scaleRgb(color, 0.50f));
-            mat.setColor(Material.DIFFUSE, scaleRgb(color, 0.85f));
-            mat.setColor(Material.EMISSIVE, scaleRgb(color, 0.30f));
-            mat.setShininess(0.0f);
-            ap.setMaterial(mat);
-            PolygonMode pm = new PolygonMode();
-            pm.setCulling(PolygonMode.CULL_NONE);
-            pm.setShading(PolygonMode.SHADE_SMOOTH);
-            ap.setPolygonMode(pm);
+            Appearance ap = getCachedSolidAppearance(color, 0.30f);
             return new Mesh(vb, new IndexBuffer[] {strips}, new Appearance[] {ap});
         }
 
@@ -4749,17 +4831,15 @@ public final class main extends MIDlet {
                 1,3,5,7,   // right
                 2,6,3,7    // top
             };
-            float[] p = new float[faceOrder.length * 3];
+            VertexArray va = new VertexArray(faceOrder.length, 3, 2);
+            short[] coords = new short[faceOrder.length * 3];
             for (int i = 0; i < faceOrder.length; i++) {
                 int src = faceOrder[i] * 3;
                 int dst = i * 3;
-                p[dst] = corners[src];
-                p[dst + 1] = corners[src + 1];
-                p[dst + 2] = corners[src + 2];
+                coords[dst] = (short)(corners[src] * 1000.0f);
+                coords[dst + 1] = (short)(corners[src + 1] * 1000.0f);
+                coords[dst + 2] = (short)(corners[src + 2] * 1000.0f);
             }
-            VertexArray va = new VertexArray(faceOrder.length, 3, 2);
-            short[] coords = new short[p.length];
-            for (int i=0;i<p.length;i++) coords[i]=(short)(p[i]*1000);
             va.set(0, faceOrder.length, coords);
             VertexBuffer vb = new VertexBuffer();
             vb.setPositions(va, 0.001f, null);
@@ -4785,31 +4865,21 @@ public final class main extends MIDlet {
                 texCoords.set(0, 24, uv);
                 vb.setTexCoords(0, texCoords, 0.001f, null);
             }
-            Appearance solid = new Appearance();
-            Material mat = new Material();
-            mat.setColor(Material.AMBIENT, scaleRgb(color, 0.50f));
-            mat.setColor(Material.DIFFUSE, scaleRgb(color, 0.85f));
-            mat.setColor(Material.EMISSIVE, scaleRgb(color, 0.12f));
-            mat.setShininess(0.0f);
-            solid.setMaterial(mat);
-            PolygonMode pm = new PolygonMode();
-            pm.setCulling(PolygonMode.CULL_NONE);
-            pm.setShading(PolygonMode.SHADE_SMOOTH);
-            solid.setPolygonMode(pm);
+            Appearance solid = getCachedSolidAppearance(color, 0.12f);
             boolean texturedTop = studsTop && cachedStudsTexture != null;
             IndexBuffer[] faces;
             Appearance[] appearances;
             if (texturedTop) {
                 // Five solid faces in one submesh; the studded top is the second.
                 faces = new IndexBuffer[] {
-                    new TriangleStripArray(0, new int[] {4,4,4,4,4}),
-                    new TriangleStripArray(20, new int[] {4})
+                    SHARED_BOX_5_STRIPS,
+                    SHARED_BOX_TOP_STRIP
                 };
                 appearances = new Appearance[] {solid, makeStudsAppearance(color)};
             } else {
                 // A regular box is a single M3G submesh instead of six.
                 faces = new IndexBuffer[] {
-                    new TriangleStripArray(0, new int[] {4,4,4,4,4,4})
+                    SHARED_BOX_STRIPS
                 };
                 appearances = new Appearance[] {solid};
             }
@@ -4847,6 +4917,13 @@ public final class main extends MIDlet {
             lanMessage = "";
             lanPlayers = null;
             for (int i=0;i<lanAvatars.length;i++) lanAvatars[i]=null;
+            customMapBlocks=null;customMapVisualBlocks=null;customMapVisualNodes=null;
+            customRenderChunks=null;customRenderGrid=null;customLargeRenderBlocks=null;
+            customCollisionGrid=null;customLargeCollisionBlocks=null;
+            obbyNodes=null;zombieMapNodes=null;
+            for(int i=0;i<modeBlockNodes.length;i++){modeBlockNodes[i]=null;modeBlocks[i]=null;}
+            modeBlockCount=0;
+            try{System.gc();}catch(Throwable ignored){}
             paused = false;
             configMode = false;
             avatarEditorMode = false;
